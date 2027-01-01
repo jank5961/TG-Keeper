@@ -39,7 +39,7 @@ def info():
     trusted=bool(valid_repo and re.fullmatch('[0-9a-fA-F]{64}',version.PUBLIC_KEY))
     return dict(version=version.VERSION,notes=version.NOTES,
                 repository=repo if valid_repo and (trusted or not version.PUBLIC_KEY) else '',
-                localUpdates=trusted)
+                localUpdates=trusted,prerelease=version.PRERELEASE)
 
 
 def number(value):
@@ -71,7 +71,7 @@ def response(endpoint):
         stream=build_opener(GitHubRedirect()).open(request,timeout=10)
     except HTTPError as exc:
         exc.close()
-        message={404:'未找到公开的正式版本或发布文件。',403:'GitHub 暂时拒绝访问，请稍后重试。',
+        message={404:'未找到公开版本或发布文件。',403:'GitHub 暂时拒绝访问，请稍后重试。',
                  429:'检查过于频繁，请稍后重试。'}.get(exc.code,'GitHub 暂时不可用。')
         raise UpdateError(message) from exc
     with stream:
@@ -117,6 +117,7 @@ def verify_manifest(signed):
         raise UpdateError('发布签名验证失败，已停止更新。') from exc
     manifest=json.loads(signed['payload'])
     if (manifest['format']!='tg-keeper-release-1' or manifest['repository']!=version.REPOSITORY
+            or type(manifest.get('prerelease',False)) is not bool
             or not isinstance(manifest['notes'],str)
             or not 0<len(manifest['notes'].strip())<=8000):
         raise UpdateError('发布信息与签名内容不一致。')
@@ -126,9 +127,12 @@ def verify_manifest(signed):
 
 def release_offer(signed,portable):
     manifest=verify_manifest(signed)
+    prerelease=manifest.get('prerelease',False)
+    if prerelease and not version.PRERELEASE:
+        raise UpdateError('正式版仅接受正式发布的更新。')
     latest=manifest['version']
     newer=number(latest)>number(version.VERSION)
-    result=dict(version=latest,newer=newer,notes=manifest['notes'])
+    result=dict(version=latest,newer=newer,notes=manifest['notes'],prerelease=prerelease)
     if not newer:
         return result,None
     name=filename(latest,portable)
@@ -144,8 +148,8 @@ def release_offer(signed,portable):
     return result,entry
 
 
-def public_versions(stop):
-    """Only expose numeric version metadata. Never trust links or assets from this feed."""
+def latest_public_release(stop):
+    """Choose a candidate by version. Only a signed manifest can authorize a download."""
     releases=json.loads(b''.join(chunks(RELEASE_LIST,2*1024*1024,stop)))
     if not isinstance(releases,list):
         raise ValueError('Invalid release list')
@@ -161,27 +165,30 @@ def public_versions(stop):
             parts=number(tag[1:])
         except ValueError:
             continue
-        candidates.append((parts,not item['prerelease'],tag[1:]))
+        candidates.append((parts,not item['prerelease'],item))
     if not candidates:
         raise UpdateError('暂未找到可比较的公开版本，请查看 GitHub 发布页。')
-    parts,stable,latest=max(candidates)
-    return dict(version=latest,newer=parts>number(version.VERSION),prerelease=not stable,
-                previewOnly=True)
+    return max(candidates,key=lambda candidate:candidate[:2])[2]
 
 
 def check(portable,stop):
     config=info()
     if not config['repository']:
         raise UpdateError('发布仓库或签名配置不可用。')
-    if not config['localUpdates']:
-        return public_versions(stop),None
-    release=json.loads(b''.join(chunks('latest',1024*1024,stop)))
-    if release['draft'] is not False or release['prerelease'] is not False:
-        raise UpdateError('仅支持正式发布的版本。')
+    if not config['localUpdates'] or config['prerelease']:
+        release=latest_public_release(stop)
+        if not config['localUpdates']:
+            latest=release['tag_name'][1:]
+            return dict(version=latest,newer=number(latest)>number(version.VERSION),
+                        prerelease=release['prerelease'],previewOnly=True),None
+    else:
+        release=json.loads(b''.join(chunks('latest',1024*1024,stop)))
+        if release['draft'] is not False or release['prerelease'] is not False:
+            raise UpdateError('仅支持正式发布的版本。')
     signed=json.loads(b''.join(chunks(asset(release,MANIFEST),MAX_MANIFEST,stop)))
     result,entry=release_offer(signed,portable)
-    if release['tag_name']!='v'+result['version']:
-        raise UpdateError('版本标签与签名内容不一致。')
+    if release['tag_name']!='v'+result['version'] or release['prerelease'] is not result['prerelease']:
+        raise UpdateError('版本标签或发布类型与签名内容不一致。')
     if not entry:
         return result,None
     result['token']=secrets.token_hex(16)
@@ -299,8 +306,7 @@ class UpdateSession:
                 result,plan=await asyncio.to_thread(check,self.portable,stop)
                 if not stop.is_set():
                     self.plan=plan
-                    if result.get('previewOnly'):
-                        self.public_version=result['version']
+                    self.public_version=result['version']
                     return result
             elif (cmd=='updateDownload' and self.plan and p.get('confirmed') is True
                   and self.plan['token']==p.get('token') and pick_folder):

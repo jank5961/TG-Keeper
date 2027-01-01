@@ -189,7 +189,7 @@ class Releases(IsolatedAsyncioTestCase):
         self.manager.pick_folder=lambda:str(self.downloads)
         key=Ed25519PrivateKey.generate()
         self.test_key=key
-        self.enterContext(patch.multiple(version,REPOSITORY='example/project',
+        self.enterContext(patch.multiple(version,REPOSITORY='example/project',PRERELEASE=False,
                                         PUBLIC_KEY=key.public_key().public_bytes_raw().hex(),VERSION='0.3.9'))
         with patch.object(sys,'path',sys.path.copy()):
             scripts=run_path(str(Path(__file__).resolve().parents[1]/'packaging'/'sign_release.py'))
@@ -280,6 +280,37 @@ class Releases(IsolatedAsyncioTestCase):
                 self.assertFalse(check['newer'])
                 self.assertIsNone(plan)
             self.http.assert_not_called()
+
+    def test_windows_key_is_reusable_encrypted_and_never_overwritten(self):
+        path=self.root/'publisher.dpapi'
+        def cli(*args):
+            with patch.object(sys,'argv',['sign_release.py',*map(str,args)]), \
+                    patch('builtins.print') as output,patch('sys.stderr'), \
+                    patch.object(getpass,'getpass',side_effect=AssertionError):
+                self.publisher()
+                return output.call_args.args[0]
+        public=cli('--create-windows-key',path)
+        self.assertRegex(public,"^PUBLIC_KEY='[0-9a-f]{64}'$")
+        saved=path.read_bytes()
+        self.assertTrue(saved.startswith(b'TG-Keeper-publisher-ed25519-v1\n'))
+        self.assertEqual(cli('--show-public',path),public)
+        with self.assertRaises(SystemExit):
+            cli('--create-windows-key',path)
+        self.assertEqual(path.read_bytes(),saved)
+        with self.assertRaises(SystemExit):
+            cli('--create-windows-key',Path.cwd()/'test-key.dpapi')
+        directory=self.root/'signed'
+        directory.mkdir()
+        package=updates.filename('0.3.10',True)
+        shutil.copyfile(self.root/package,directory/package)
+        notes=self.root/'notes.txt'
+        notes.write_text('签名测试',encoding='utf-8')
+        with patch.object(version,'PUBLIC_KEY',public.split("'")[1]),patch.object(version,'VERSION','0.3.10'):
+            cli(directory,notes,path)
+            self.assertIn('通过',cli('--verify',directory))
+        path.write_bytes(saved[:-1])
+        with self.assertRaises(SystemExit):
+            cli('--show-public',path)
 
     def test_key_creation_rejects_mismatch_and_project_paths(self):
         path=self.root/'temporary.pem'
@@ -708,6 +739,32 @@ class Releases(IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(Problem,'同名'):
                 await self.run_cmd('updateDownload',await self.offer())
             self.assertEqual(target.read_bytes(),self.blobs['assets/'+str(index)])
+
+    async def test_signed_preview_checks_channel_and_never_falls_back(self):
+        release=dict(self.release,prerelease=True)
+        self.blobs[updates.RELEASE_LIST]=json.dumps([
+            dict(self.release,tag_name='v0.3.9'),release,
+            dict(release,draft=True,tag_name='v0.3.11')]).encode()
+        with patch.object(version,'PRERELEASE',True):
+            with self.assertRaisesRegex(Problem,'发布类型'):
+                await self.run_cmd('updateCheck',{})
+            with patch.object(version,'VERSION','0.3.10'),patch.object(upgrade,'validate_msi'):
+                signed=self.sign(self.root,'测试版',self.test_key)
+            self.blobs['assets/1']=signed
+            result=await self.run_cmd('updateCheck',{})
+            self.assertTrue(result['prerelease'] and result['newer'])
+            self.assertEqual(result['notes'],'测试版')
+            self.assertEqual(result['name'],updates.filename('0.3.10',False))
+            with patch.object(os,'startfile') as browser:
+                await self.run_cmd('updateOpen',dict(confirmed=True))
+                browser.assert_called_once_with('https://github.com/example/project/releases/tag/v0.3.10')
+            self.blobs[updates.RELEASE_LIST]=json.dumps([dict(release,assets=[])]).encode()
+            with self.assertRaisesRegex(Problem,'不完整'):
+                await self.run_cmd('updateCheck',{})
+            with self.assertRaises(Problem):
+                await self.run_cmd('updateDownload',dict(confirmed=True,token=result['token']))
+        with self.assertRaisesRegex(updates.UpdateError,'正式版'):
+            updates.release_offer(json.loads(signed),True)
 
     async def test_public_check_never_offers_an_unsigned_install(self):
         items=[dict(self.release,tag_name=tag,draft=draft,prerelease=pre,html_url='https://other.example',

@@ -114,6 +114,7 @@ aside header b{white-space:nowrap;font-size:20px}
 .build-info .keeper-mark{width:54px;height:54px}
 .build-info strong{font-size:19px}
 .build-info small{display:block;margin-top:5px;color:var(--mut)}
+#openRelease{margin-left:auto;font-size:13px;padding:6px 0}
 #releaseNotes{line-height:1.75;font-size:14px;border-top:1px solid var(--line);padding-top:14px}
 #releaseNotes h3{font-size:15px;margin-bottom:6px}
 #releaseNotes ul{margin:0;padding-left:19px}

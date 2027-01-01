@@ -15,7 +15,9 @@ from cryptography.hazmat.primitives.serialization import (
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from keeper import updates, version, upgrade
+from keeper import updates, version, upgrade, vault
+
+WINDOWS_KEY_HEADER=b'TG-Keeper-publisher-ed25519-v1\n'
 
 
 def inspect_package(path,portable):
@@ -48,7 +50,7 @@ def verify_release(directory):
             if len(raw)>updates.MAX_MANIFEST:
                 raise ValueError
             signed=updates.verify_manifest(json.loads(raw))
-            if signed['version']!=version.VERSION:
+            if signed['version']!=version.VERSION or signed.get('prerelease',False) is not version.PRERELEASE:
                 raise updates.UpdateError('签名清单与当前版本不一致。')
             if not isinstance(signed['files'],dict) or not signed['files']:
                 raise ValueError
@@ -96,7 +98,8 @@ def sign(directory,notes,key):
     if not files:
         raise ValueError('没有找到对应版本的发布包。')
     payload=json.dumps(dict(format='tg-keeper-release-1',repository=version.REPOSITORY,
-                            version=version.VERSION,notes=notes,files=files),ensure_ascii=False)
+                            version=version.VERSION,prerelease=version.PRERELEASE,
+                            notes=notes,files=files),ensure_ascii=False)
     signature=key.sign(payload.encode('utf-8')).hex()
     document=json.dumps(dict(payload=payload,signature=signature),ensure_ascii=False).encode('utf-8')
     if len(document)>updates.MAX_MANIFEST:
@@ -116,12 +119,29 @@ def read_password(prompt):
     return password.encode('utf-8')
 
 
-def signing_key(path,*,create=False,release=None):
+def signing_key(path,*,create=False,release=None,windows=False):
     path=path.resolve(strict=not create)
     if path.is_relative_to(ROOT) or (release and path.is_relative_to(release.resolve(strict=True))):
         raise ValueError('私钥应放在项目和发布目录之外。')
     if create and path.exists():
         raise FileExistsError('私钥文件已存在，未覆盖。')
+    if windows or path.suffix.lower()=='.dpapi':
+        if path.suffix.lower()!='.dpapi' or (create and not windows):
+            raise ValueError('Windows 账号保护的密钥请用 --create-windows-key 创建，文件名以 .dpapi 结尾。')
+        if create:
+            key=Ed25519PrivateKey.generate()
+            encrypted=vault.protect(key.private_bytes_raw(),entropy=WINDOWS_KEY_HEADER)
+            if vault.protect(encrypted,decrypt=True,entropy=WINDOWS_KEY_HEADER)!=key.private_bytes_raw():
+                raise ValueError('Windows 密钥保护自检失败。')
+            with path.open('xb') as stream:
+                stream.write(WINDOWS_KEY_HEADER+encrypted)
+            return key
+        with path.open('rb') as stream:
+            data=stream.read(8193)
+        if len(data)>8192 or not data.startswith(WINDOWS_KEY_HEADER):
+            raise ValueError('Windows 发布密钥格式错误。')
+        raw=vault.protect(data[len(WINDOWS_KEY_HEADER):],decrypt=True,entropy=WINDOWS_KEY_HEADER)
+        return Ed25519PrivateKey.from_private_bytes(raw)
     password=read_password('签名密钥口令 ')
     if create:
         if password!=read_password('再次输入口令 '):
@@ -139,19 +159,20 @@ def signing_key(path,*,create=False,release=None):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('target',type=Path,help='发布目录，或密钥命令所用的外部 PEM 文件')
+    parser.add_argument('target',type=Path,help='发布目录，或项目外的密钥文件')
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--verify',action='store_true',help='只读核对已签名的本地发布目录')
     mode.add_argument('--create-key',action='store_true',help='创建加密的 Ed25519 私钥并显示公钥')
+    mode.add_argument('--create-windows-key',action='store_true',help='创建由当前 Windows 账号保护的 .dpapi 密钥')
     mode.add_argument('--show-public',action='store_true',help='读取已有加密私钥并仅显示公钥')
     parser.add_argument('notes',type=Path,nargs='?')
-    parser.add_argument('private_key',type=Path,nargs='?',help='External encrypted Ed25519 PEM file')
+    parser.add_argument('private_key',type=Path,nargs='?',help='外部加密 PEM 或 .dpapi 文件')
     args=parser.parse_args()
-    if args.create_key or args.show_public:
+    if args.create_key or args.create_windows_key or args.show_public:
         if args.notes or args.private_key:
             parser.error('密钥命令仅需指定外部 PEM 文件。')
         try:
-            key=signing_key(args.target,create=args.create_key)
+            key=signing_key(args.target,create=not args.show_public,windows=args.create_windows_key)
         except (OSError,ValueError) as exc:
             parser.error(str(exc))
         print("PUBLIC_KEY='"+key.public_key().public_bytes_raw().hex()+"'")

@@ -603,17 +603,17 @@ async function updatePanel(){
  const source=build.repository,local=build.localUpdates;
  const preview=source&&!local;
  const initial=preview?'手动检查 '+esc(source)+' 的正式版和测试版。此版本仅比较版本号，请在 GitHub 发布页下载。':
-  source?'手动检查 GitHub 上的正式版本。发布仓库为 '+esc(source)+'。':
+  source?'手动检查 '+esc(source)+' 的'+(build.prerelease?'正式版和测试版':'正式版')+'。验证签名后，下载和安装都需要你确认。':
   local?'选择包含签名清单和更新包的本地文件夹。校验时不会连接 GitHub。':
   '此版本尚未配置发布公钥，暂不支持更新。当前不会连接 GitHub。';
  const current='<h3>本版变化</h3><ul>'+build.notes.map(text=>'<li>'+esc(text)+'</li>').join('')+'</ul>';
  dialog('版本与更新',
   '<section id="updatePanel"><div class="build-info">'+keeperMark+'<div><strong>TG Keeper '+esc(build.version)+'</strong>'+
-  '<small>Windows · '+(portableMode?'便携模式':'常规模式')+'</small></div></div>'+
+  '<small>Windows · '+(portableMode?'便携模式':'常规模式')+(build.prerelease?' · 测试版':'')+'</small></div>'+
+  (source?'<button id="openRelease" class="link">GitHub 发布页</button>':'')+'</div>'+
   '<div id="releaseNotes">'+current+'</div>'+
   '<div id="updateStatus" role="status">'+hint(initial)+'</div></section>',
   button('close','返回设置')+(source||local?'<button id="undoUpdate" class="outline" hidden>撤销本次更新</button>'+
-   (preview?'<button id="openRelease" class="outline">GitHub 发布页</button>':'')+
    '<button id="localRelease" class="'+(source?'outline':'primary')+'" '+(local?'':'hidden')+'>选择本地更新</button>'+
    '<button class="primary" id="checkRelease" '+(source?'':'hidden')+'>检查更新</button>':''),
   ()=>{if(source||local)call('updateCancel').catch(()=>{});openSettings()});
@@ -635,7 +635,7 @@ async function updatePanel(){
   action.textContent=installToken?(portableMode?'确认安装便携版':'退出并打开安装向导'):offer?'选择目录并下载':'检查更新';
  }
  function releaseNotes(release){
-  notes.innerHTML='<h3>新版本 '+esc(release.version)+'</h3><div class="release-copy">'+esc(release.notes)+'</div>';
+  notes.innerHTML='<h3>'+(release.prerelease?'新测试版 ':'新版本 ')+esc(release.version)+'</h3><div class="release-copy">'+esc(release.notes)+'</div>';
  }
  function showPending(result){
   pending=true;
@@ -739,7 +739,8 @@ async function updatePanel(){
      status.innerHTML=advisory('shield','发布签名已验证',esc(release.name)+' · '+(release.size/1048576).toFixed(1)+' MB<br>下载后需另行确认安装。','ready');
     }else{
      notes.innerHTML=current;
-     status.innerHTML=advisory('check','暂无更新','已验证 GitHub 上的正式版本 '+esc(release.version)+'。','ready');
+     const label=(release.prerelease?'测试版 ':'正式版 ')+esc(release.version);
+     status.innerHTML=advisory('check',release.version===build.version?'已是最新版本':'本机版本较新','已验证 GitHub '+label+' 的发布签名。','ready');
     }
    }
   }catch(e){

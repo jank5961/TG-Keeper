@@ -137,11 +137,12 @@ try{
  await shot('settings-grid');
  await click('updates');await loc('#updatePanel').waitFor();
  assert.match(await loc('.build-info').innerText(),/TG Keeper \d+\.\d+\.\d+/);
- assert.match(await loc('#releaseNotes').innerText(),/GitHub/);
+ assert.match(await loc('#releaseNotes').innerText(),/验证发布签名/);
+ assert.match(await loc('.build-info').innerText(),/测试版/);
  assert.match(await loc('#updateStatus').innerText(),/jank5961\/TG-Keeper/);
  assert.ok(await loc('#checkRelease').isVisible());
  assert.ok(await loc('#openRelease').isVisible());
- assert.ok(await loc('#localRelease').isHidden());
+ assert.ok(await loc('#localRelease').isVisible());
  await shot('version-info');
  await page.keyboard.press('Escape');await loc('#settingsGrid').waitFor();
  const startupChoice=mode=>loc('#startupModes input[value="'+mode+'"]');
