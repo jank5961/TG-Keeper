@@ -155,19 +155,21 @@ class Transport(IsolatedAsyncioTestCase):
         stop=threading.Event()
         with patch.object(version,'REPOSITORY','example/project'),patch.object(updates,'build_opener') as opener:
             get=opener.return_value.open
-            for route,mime in (('latest','application/vnd.github+json'),('assets/123','application/octet-stream')):
+            for route,mime in (('latest','application/vnd.github+json'),('assets/123','application/octet-stream'),
+                               (updates.RELEASE_LIST,'application/vnd.github+json')):
                 body=BytesIO(b'abc')
                 body.status=200
                 get.return_value=body
                 self.assertEqual(b''.join(updates.chunks(route,3,stop)),b'abc')
                 req=get.call_args.args[0]
-                self.assertEqual(req.full_url,'https://api.github.com/repos/example/project/releases/'+route)
+                suffix=route if route.startswith('?') else '/'+route
+                self.assertEqual(req.full_url,'https://api.github.com/repos/example/project/releases'+suffix)
                 self.assertEqual(req.get_header('Accept'),mime)
                 self.assertIsNone(req.get_header('Authorization'))
             stop.set()
             with self.assertRaises(updates.UpdateError):
                 list(updates.chunks('assets/456',10,stop))
-            self.assertEqual(get.call_count,2)
+            self.assertEqual(get.call_count,3)
 
 
 class Releases(IsolatedAsyncioTestCase):
@@ -707,13 +709,72 @@ class Releases(IsolatedAsyncioTestCase):
                 await self.run_cmd('updateDownload',await self.offer())
             self.assertEqual(target.read_bytes(),self.blobs['assets/'+str(index)])
 
+    async def test_public_check_never_offers_an_unsigned_install(self):
+        items=[dict(self.release,tag_name=tag,draft=draft,prerelease=pre,html_url='https://other.example',
+                    body='untrusted') for tag,draft,pre in [
+                    ('v0.3.9',False,False),('v10.0.0',True,False),('v0.3.10',False,True),
+                    ('v99.0.0/../../',False,False),('v0.3.8',False,True)]]
+        self.blobs[updates.RELEASE_LIST]=json.dumps(items).encode()
+        with patch.object(version,'PUBLIC_KEY',''),patch.object(os,'startfile') as browser:
+            info=await self.run_cmd('updateInfo',{})
+            self.assertEqual(info['repository'],'example/project')
+            self.assertFalse(info['localUpdates'])
+            self.http.assert_not_called()
+            args=dict(confirmed=True,url='https://other.example',repository='some/other')
+            with self.assertRaises(Problem):
+                await self.run_cmd('updateOpen',{})
+            result=await self.run_cmd('updateCheck',args)
+            self.assertEqual(result,dict(version='0.3.10',newer=True,previewOnly=True,prerelease=True))
+            browser.assert_not_called()
+            await self.run_cmd('updateOpen',args)
+            browser.assert_called_once_with('https://github.com/example/project/releases/tag/v0.3.10')
+            for cmd in ('updateDownload','updateInstall','updateLocal'):
+                with self.assertRaises(Problem):
+                    await self.run_cmd(cmd,args)
+            self.http.assert_called_once_with(updates.RELEASE_LIST)
+            await self.run_cmd('updateCancel',{})
+            await self.run_cmd('updateOpen',args)
+            browser.assert_called_with('https://github.com/example/project/releases')
+            self.assertFalse(list(self.downloads.iterdir()))
+            self.assertEqual(self.vault.path.read_bytes(),self.saved)
+
+    async def test_public_check_equal_older_empty_and_invalid(self):
+        with patch.object(version,'PUBLIC_KEY',''):
+            for tag in ('v0.3.9','v0.2.9'):
+                self.blobs[updates.RELEASE_LIST]=json.dumps([dict(self.release,tag_name=tag)]).encode()
+                result=await self.run_cmd('updateCheck',{})
+                self.assertFalse(result['newer'] or result['prerelease'])
+            for invalid in (b'[]',b'{}',b'not JSON',b'[null,{"tag_name":"v9.9.9"}]'):
+                self.blobs[updates.RELEASE_LIST]=invalid
+                with self.assertRaises(Problem):
+                    await self.run_cmd('updateCheck',{})
+            self.assertIsNone(self.manager.updates.public_version)
+        with patch.object(version,'PUBLIC_KEY','invalid'):
+            self.http.reset_mock()
+            with self.assertRaises(Problem):
+                await self.run_cmd('updateCheck',{})
+            self.http.assert_not_called()
+
+    async def test_cancel_public_check_discards_late_response(self):
+        started=threading.Event()
+        def delayed(endpoint,size,stop):
+            started.set()
+            stop.wait(4)
+            yield json.dumps([self.release]).encode()
+        with patch.object(version,'PUBLIC_KEY',''),patch.object(updates,'chunks',delayed):
+            pending=asyncio.create_task(self.run_cmd('updateCheck',{}))
+            self.assertTrue(await asyncio.to_thread(started.wait,2))
+            await self.run_cmd('updateCancel',{})
+            self.assertTrue((await pending)['cancelled'])
+            self.assertIsNone(self.manager.updates.public_version)
+
     async def test_unconfigured_and_locked_do_not_connect(self):
         with patch.object(version,'REPOSITORY',''):
             self.assertFalse((await self.run_cmd('updateInfo',{}))['repository'])
             with self.assertRaises(Problem):
                 await self.run_cmd('updateCheck',dict(repository='example/project'))
         await self.run_cmd('lock',{})
-        for cmd in ('updateInfo','updateCheck','updateDownload'):
+        for cmd in ('updateInfo','updateCheck','updateDownload','updateOpen'):
             with self.assertRaises(Problem):
                 await self.run_cmd(cmd,{})
         self.http.assert_not_called()

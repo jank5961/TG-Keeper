@@ -601,7 +601,9 @@ async function updatePanel(){
  const build=await call('updateInfo');
  if(!ready)return;
  const source=build.repository,local=build.localUpdates;
- const initial=source?'手动检查 GitHub 上的正式版本。发布仓库为 '+esc(source)+'。':
+ const preview=source&&!local;
+ const initial=preview?'手动检查 '+esc(source)+' 的正式版和测试版。此版本仅比较版本号，请在 GitHub 发布页下载。':
+  source?'手动检查 GitHub 上的正式版本。发布仓库为 '+esc(source)+'。':
   local?'选择包含签名清单和更新包的本地文件夹。校验时不会连接 GitHub。':
   '此版本尚未配置发布公钥，暂不支持更新。当前不会连接 GitHub。';
  const current='<h3>本版变化</h3><ul>'+build.notes.map(text=>'<li>'+esc(text)+'</li>').join('')+'</ul>';
@@ -611,12 +613,21 @@ async function updatePanel(){
   '<div id="releaseNotes">'+current+'</div>'+
   '<div id="updateStatus" role="status">'+hint(initial)+'</div></section>',
   button('close','返回设置')+(source||local?'<button id="undoUpdate" class="outline" hidden>撤销本次更新</button>'+
+   (preview?'<button id="openRelease" class="outline">GitHub 发布页</button>':'')+
    '<button id="localRelease" class="'+(source?'outline':'primary')+'" '+(local?'':'hidden')+'>选择本地更新</button>'+
    '<button class="primary" id="checkRelease" '+(source?'':'hidden')+'>检查更新</button>':''),
   ()=>{if(source||local)call('updateCancel').catch(()=>{});openSettings()});
  if(!source&&!local)return;
  const panel=$('#updatePanel'),notes=$('#releaseNotes'),status=$('#updateStatus'),action=$('#checkRelease');
- const choose=$('#localRelease');
+ const choose=$('#localRelease'),openRelease=$('#openRelease');
+ if(openRelease)openRelease.onclick=async()=>{
+  if(openRelease.disabled)return;
+  openRelease.disabled=true;
+  modal.querySelector('.alert').textContent='';
+  try{await call('updateOpen',{confirmed:true})}
+  catch(e){if(panel.isConnected)fail(e.message)}
+  finally{openRelease.disabled=false}
+ };
  let offer=null,installToken=null,pending=false;
  function controls(){
   choose.hidden=!local||pending||!!offer||!!installToken;
@@ -689,7 +700,9 @@ async function updatePanel(){
   if(action.disabled||action.hidden)return;
   choose.disabled=action.disabled=true;
   modal.querySelector('.alert').textContent='';
-  status.textContent=installToken?'正在复核更新包，请稍候…':offer?'请选择保存目录。下载后将校验文件，关闭此页可取消。':'正在检查版本并验证发布签名…';
+  if(openRelease)openRelease.disabled=true;
+  status.textContent=installToken?'正在复核更新包，请稍候…':offer?'请选择保存目录。下载后将校验文件，关闭此页可取消。':
+   preview?'正在查询 GitHub 发布记录…':'正在检查版本并验证发布签名…';
   try{
    if(installToken){
     const token=installToken;
@@ -715,7 +728,12 @@ async function updatePanel(){
    }else{
     const release=await call('updateCheck');
     if(!panel.isConnected||release.cancelled)return;
-    if(release.newer){
+    if(preview){
+     const label=(release.prerelease?'测试版 ':'正式版 ')+esc(release.version);
+     const title=release.newer?'发现新版本':release.version===build.version?'已是最新版本':'本机版本较新';
+     status.innerHTML=advisory(release.newer?'sync':'check',title,'GitHub 最新'+label+
+      (release.newer?'。请在发布页查看说明并手动下载。':'。无需更新。'),release.newer?'':'ready');
+    }else if(release.newer){
      offer=release;
      releaseNotes(release);
      status.innerHTML=advisory('shield','发布签名已验证',esc(release.name)+' · '+(release.size/1048576).toFixed(1)+' MB<br>下载后需另行确认安装。','ready');
@@ -728,6 +746,7 @@ async function updatePanel(){
    if(panel.isConnected){status.textContent='';fail(e.message)}
   }finally{
    choose.disabled=action.disabled=false;
+   if(openRelease)openRelease.disabled=false;
    controls();
   }
  };

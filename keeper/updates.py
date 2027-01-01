@@ -23,6 +23,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from . import version
 
 MANIFEST='tg-keeper-release.json'
+RELEASE_LIST='?per_page=20'
 MAX_PACKAGE=512*1024*1024
 MAX_MANIFEST=64*1024
 HOSTS={'api.github.com','release-assets.githubusercontent.com','objects.githubusercontent.com'}
@@ -36,7 +37,8 @@ def info():
     repo=version.REPOSITORY
     valid_repo=repo=='' or re.fullmatch(r'[A-Za-z0-9_-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*',repo)
     trusted=bool(valid_repo and re.fullmatch('[0-9a-fA-F]{64}',version.PUBLIC_KEY))
-    return dict(version=version.VERSION,notes=version.NOTES,repository=repo if trusted else '',
+    return dict(version=version.VERSION,notes=version.NOTES,
+                repository=repo if valid_repo and (trusted or not version.PUBLIC_KEY) else '',
                 localUpdates=trusted)
 
 
@@ -61,8 +63,9 @@ class GitHubRedirect(HTTPRedirectHandler):
 
 @contextmanager
 def response(endpoint):
-    url='https://api.github.com/repos/'+version.REPOSITORY+'/releases/'+endpoint
-    mime='application/vnd.github+json' if endpoint=='latest' else 'application/octet-stream'
+    url='https://api.github.com/repos/'+version.REPOSITORY+'/releases'
+    url+=endpoint if endpoint==RELEASE_LIST else '/'+endpoint
+    mime='application/octet-stream' if endpoint.startswith('assets/') else 'application/vnd.github+json'
     request=Request(url,headers={'Accept':mime,'User-Agent':'TG-Keeper/'+version.VERSION})
     try:
         stream=build_opener(GitHubRedirect()).open(request,timeout=10)
@@ -141,9 +144,37 @@ def release_offer(signed,portable):
     return result,entry
 
 
+def public_versions(stop):
+    """Only expose numeric version metadata. Never trust links or assets from this feed."""
+    releases=json.loads(b''.join(chunks(RELEASE_LIST,2*1024*1024,stop)))
+    if not isinstance(releases,list):
+        raise ValueError('Invalid release list')
+    candidates=[]
+    for item in releases:
+        if (not isinstance(item,dict) or item.get('draft') is not False
+                or type(item.get('prerelease')) is not bool):
+            continue
+        tag=item.get('tag_name')
+        if not isinstance(tag,str) or not tag.startswith('v'):
+            continue
+        try:
+            parts=number(tag[1:])
+        except ValueError:
+            continue
+        candidates.append((parts,not item['prerelease'],tag[1:]))
+    if not candidates:
+        raise UpdateError('暂未找到可比较的公开版本，请查看 GitHub 发布页。')
+    parts,stable,latest=max(candidates)
+    return dict(version=latest,newer=parts>number(version.VERSION),prerelease=not stable,
+                previewOnly=True)
+
+
 def check(portable,stop):
-    if not info()['repository']:
-        raise UpdateError('尚未配置发布仓库和签名公钥。')
+    config=info()
+    if not config['repository']:
+        raise UpdateError('发布仓库或签名配置不可用。')
+    if not config['localUpdates']:
+        return public_versions(stop),None
     release=json.loads(b''.join(chunks('latest',1024*1024,stop)))
     if release['draft'] is not False or release['prerelease'] is not False:
         raise UpdateError('仅支持正式发布的版本。')
@@ -193,6 +224,7 @@ class UpdateSession:
     def __init__(self,portable):
         self.portable=portable
         self.plan=None
+        self.public_version=None
         self.stop=None
         self.downloaded=None
         self.installer=None
@@ -207,6 +239,7 @@ class UpdateSession:
 
     def cancel(self):
         self.plan=None
+        self.public_version=None
         self.downloaded=None
         self.undo_token=None
         if self.stop:
@@ -218,6 +251,18 @@ class UpdateSession:
             return {}
         if cmd=='updateInfo':
             return dict(info(),**self.pending_info())
+        if cmd=='updateOpen':
+            repo=info()['repository']
+            if not repo or p.get('confirmed') is not True:
+                raise UpdateError('请从版本与更新页面打开 GitHub。')
+            url=f'https://github.com/{repo}/releases'
+            if self.public_version:
+                url+='/tag/v'+self.public_version
+            try:
+                await asyncio.to_thread(os.startfile,url)
+            except OSError as exc:
+                raise UpdateError('无法打开默认浏览器，请检查 Windows 浏览器设置。') from exc
+            return {}
         if self.stop:
             raise UpdateError('请等待上一次更新操作结束。')
         self.stop=stop=threading.Event()
@@ -235,6 +280,7 @@ class UpdateSession:
             if cmd in ('updateCheck','updateLocal'):
                 self.plan=None
                 self.downloaded=None
+                self.public_version=None
             if cmd=='updateLocal':
                 if not info()['localUpdates'] or not pick_folder:
                     raise UpdateError('尚未配置本地更新所需的发布公钥。')
@@ -253,6 +299,8 @@ class UpdateSession:
                 result,plan=await asyncio.to_thread(check,self.portable,stop)
                 if not stop.is_set():
                     self.plan=plan
+                    if result.get('previewOnly'):
+                        self.public_version=result['version']
                     return result
             elif (cmd=='updateDownload' and self.plan and p.get('confirmed') is True
                   and self.plan['token']==p.get('token') and pick_folder):

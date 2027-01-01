@@ -425,7 +425,7 @@ try{
    window.calls=[];
    window.pywebview={api:{request:async(token,cmd,p)=>{
     if(cmd==='gate')return {setup:false,portable:view.portable};
-    if(cmd==='updateInfo')return {version:'0.3.1',notes:['模拟记录'],repository:window.offline?'':'example/test',localUpdates:true,
+    if(cmd==='updateInfo')return {version:'0.3.1',notes:['模拟记录'],repository:window.offline?'':'example/test',localUpdates:!window.previewCheck,
      ...(window.updateReady?{pendingVersion:'0.4.0',undoToken:'reopened'}:{})};
     if(cmd==='updateLocal'){
      if(window.localCase==='cancel')return {cancelled:true};
@@ -434,6 +434,11 @@ try{
      const notes=window.localCase==='verifyOnly'?'离线版本\n<img src="bad">':'支持离线校验更新包。\n便携版升级后，可在退出前撤销本次更新。';
      return {version:'0.5.0',newer:true,notes,name:'TG-Keeper-0.5.0-x64-portable.zip',
       size:10485760,installToken:window.localCase==='verifyOnly'?null:'local-once'};
+    }
+    if(cmd==='updateOpen'){window.pageRequest=p;return {}}
+    if(cmd==='updateCheck'&&window.previewCheck){
+     if(window.previewCheck==='failed')return {error:'网络连接失败'};
+     return {version:window.previewCheck,newer:window.previewCheck==='0.4.0',prerelease:true,previewOnly:true};
     }
     if(cmd==='updateCheck')return {version:'0.4.0',newer:true,notes:window.secondCheck?'支持便携版独立安装。\n启动时自动校验程序文件，损坏时可回到上一版。':'模拟版本\n<img src="bad">',token:'verified',name:'TG-Keeper-0.4.0-x64-portable.zip',size:10485760};
     if(cmd==='updateDownload'){
@@ -482,6 +487,20 @@ try{
    assert.match(await loc('.toolbar h1').innerText(),/便携/);
    await click('settings');
    assert.match(await loc('#settingsGrid').innerText(),/便携模式/);
+   await page.evaluate(()=>window.previewCheck='0.4.0');
+   await click('updates');
+   assert.ok(await loc('#localRelease').isHidden());
+   for(const [version,expected] of [['0.4.0',/发现新版本.*测试版 0\.4\.0/s],['0.3.1',/已是最新版本/],['0.3.0',/本机版本较新/],['failed',/网络连接失败/]]){
+    await page.evaluate(v=>window.previewCheck=v,version);
+    await loc('#checkRelease').click();
+    assert.match(await loc('#modal').innerText(),expected);
+    assert.equal(await loc('#checkRelease').innerText(),'检查更新');
+    if(version==='0.4.0')await page.screenshot({path:'test-results/github-update.png'});
+   }
+   await loc('#openRelease').click();
+   assert.deepEqual(await page.evaluate(()=>window.pageRequest),{confirmed:true});
+   await click('close');await loc('#settingsGrid').waitFor();
+   await page.evaluate(()=>window.previewCheck=null);
    await click('updates');await loc('#checkRelease').click();
    assert.match(await loc('#releaseNotes').innerText(),/0\.4\.0/);
    assert.equal(await loc('#releaseNotes img').count(),0);

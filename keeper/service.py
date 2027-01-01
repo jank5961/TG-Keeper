@@ -1080,7 +1080,7 @@ class Manager:
         if cmd=='stopTrayRefresh':
             self.stop_tray_refresh()
             return {}
-        if cmd in ('updateInfo','updateCheck','updateLocal','updateDownload','updateCancel','updateInstall','updateUndo'):
+        if cmd in ('updateInfo','updateCheck','updateOpen','updateLocal','updateDownload','updateCancel','updateInstall','updateUndo'):
             self.require_unlock()
             if cmd in ('updateInstall','updateUndo') and (self.startup_task or self.pending or self.lock.locked()):
                 raise Problem('请先完成或停止正在进行的操作。')
