@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="shield" x1="27" y1="9" x2="95" y2="116" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#35cdfb"/>
+      <stop offset=".48" stop-color="#1089ee"/>
+      <stop offset="1" stop-color="#2044c9"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="40" y1="61" x2="79" y2="86" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#e5f6ff"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#shield)" d="M58 4Q64 1.8 70 4L111 18Q120 21 120 31V52C120 85 99 109 70 124Q64 127 58 124C29 109 8 85 8 52V31Q8 21 17 18Z"/>
+  <path fill="#1039ad" opacity=".2" d="M64 126Q67 126 70 124C99 109 120 85 120 52V31Q120 21 111 18L99 34 64 72Z"/>
+  <path fill="#123baf" opacity=".25" d="M29 62L93 34Q101 31 99 41L87 93Q85 101 79 97L63 85 54 94Q50 98 48 92L42 73 29 69Q21 66 29 62Z"/>
+  <path fill="url(#wing)" d="M28 58L92 30Q100 27 98 37L86 89Q84 97 78 93L62 81 53 90Q49 94 47 88L41 69 28 65Q20 62 28 58Z"/>
+  <path fill="#87cbff" d="M41 69L84 41Q86 40 85 42L53 74 50 92Q48 92 47 88Z"/>
+  <path fill="#4998ef" d="M53 74L62 81 53 90Q51 92 50 92Z"/>
+</svg>

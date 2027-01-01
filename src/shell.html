@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>TG Keeper · 电报管家（界面预览）</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,__KEEPER_MARK__">
+<style>/*STYLE*/</style>
+</head>
+<body>
+<div id="desk">
+  <aside>
+    <header><span id="logo"></span><b>TG Keeper</b><button data-go="add" class="square add" title="添加模拟账号" aria-label="添加模拟账号"></button></header>
+    <div class="tools">
+      <label class="search" title="搜索账号、备注、尾号、邮箱或分组"><span data-icon="search"></span><input id="search" type="search" placeholder="搜索账号、尾号或分组" aria-label="搜索账号" aria-keyshortcuts="Control+k" autocomplete="off"><kbd aria-hidden="true">Ctrl K</kbd></label>
+      <div class="line filters"><nav id="filters"></nav><button id="filter" aria-label="筛选和管理分组" title="筛选和管理分组" data-go="filter"><span data-icon="filter"></span>分组</button></div>
+      <div id="activeFilter"></div>
+    </div>
+    <div id="people" aria-label="账号列表"></div>
+    <footer><button data-go="settings"><span data-icon="settings"></span>设置</button><button data-go="plugins"><span data-icon="blocks"></span>插件中心</button></footer>
+  </aside>
+  <main>
+    <header class="toolbar">
+      <button data-go="back" class="square back" title="返回账号列表" aria-label="返回账号列表" data-icon="back"></button>
+      <h1>账号详情</h1><button class="demo" data-go="demo" title="切换样本数量">模拟数据</button>
+      <div class="spacer"></div>
+      <button data-go="batch" id="batch" class="outline"><span data-icon="sync"></span>检测全部</button>
+      <span class="divider"></span>
+      <button class="square" aria-label="切换外观" data-go="theme" id="theme"></button>
+      <button class="square" aria-label="锁定预览" data-go="lock" title="锁定预览" data-icon="lock"></button>
+    </header>
+    <div id="view"></div>
+  </main>
+</div>
+<dialog id="modal" aria-labelledby="dialogTitle"></dialog>
+<div id="toast" role="status" hidden></div>
+<section id="locked" hidden><span data-icon="lock"></span><h2>TG Keeper 已锁定</h2><p>仅演示遮挡效果，不含身份验证</p><button data-go="unlock" class="primary">返回预览</button></section>
+<script>/*APP*/</script>
+</body>
+</html>
