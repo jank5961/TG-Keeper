@@ -237,6 +237,30 @@ class UpdateSession:
         self.installer=None
         self.staged=None
         self.undo_token=None
+        self.probe_done=False
+        self.probe_stop=None
+
+    def stop_probe(self):
+        if self.probe_stop:
+            self.probe_stop.set()
+
+    async def startup_check(self):
+        """A notification never authorizes a download or replaces a manual offer."""
+        config=info()
+        if (self.probe_done or self.stop or self.staged or self.plan or self.downloaded
+                or not config['repository'] or not config['localUpdates']):
+            return {}
+        self.probe_done=True
+        self.probe_stop=stop=threading.Event()
+        try:
+            result,plan=await asyncio.to_thread(check,self.portable,stop)
+            if not stop.is_set() and plan and result['newer']:
+                return dict(available=result['version'],prerelease=result['prerelease'])
+        except (UpdateError,OSError,http.client.HTTPException,KeyError,TypeError,ValueError,RecursionError):
+            pass  # A manual check can show an actionable error without interrupting unlock.
+        finally:
+            self.probe_stop=None
+        return {}
 
     def pending_info(self):
         if not self.staged:
@@ -245,6 +269,7 @@ class UpdateSession:
         return dict(pendingVersion=self.staged.version,undoToken=self.undo_token)
 
     def cancel(self):
+        self.stop_probe()
         self.plan=None
         self.public_version=None
         self.downloaded=None
@@ -285,6 +310,7 @@ class UpdateSession:
             if self.staged:
                 raise UpdateError('已有待生效的便携更新，请先重启或撤销。')
             if cmd in ('updateCheck','updateLocal'):
+                self.stop_probe()
                 self.plan=None
                 self.downloaded=None
                 self.public_version=None

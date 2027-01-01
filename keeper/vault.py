@@ -39,7 +39,7 @@ def protect(raw, *, decrypt=False, entropy=None):
 UNGROUPED='未分组'
 DEFAULT_GROUPS=('常用','工作','备用',UNGROUPED)
 DEFAULT_PREFS=dict(theme=0,compact=False,showAvatars=True,checkOnStart=True,idle=5,interval=0,backupDays=0,
-                   closeToTray=False,trayNoticeMinutes=0)
+                   closeToTray=False,trayNoticeMinutes=0,checkUpdatesOnStart=False)
 
 def empty():
     return {'version': 1, 'app': {}, 'proxy': {'type': 'system'}, 'accounts': [],

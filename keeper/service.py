@@ -1075,6 +1075,11 @@ class Manager:
             raise Problem(str(exc)) from exc
 
     async def _execute(self,cmd,p):
+        if cmd=='updateStartup':
+            self.require_unlock()
+            if self.due_launch or not self.vault.data['prefs'].get('checkUpdatesOnStart'):
+                return {}
+            return await self.updates.startup_check()
         if cmd=='trayRefresh':
             return await self.refresh_tray(p.get('id'))
         if cmd=='stopTrayRefresh':
@@ -1405,5 +1410,7 @@ class Manager:
                 else:
                     raise Problem('不支持此操作。')
             self.vault.commit(state)
+            if cmd=='prefs' and p.get('checkUpdatesOnStart') is False:
+                self.updates.stop_probe()
             return dict(view=self.view(),message=message)
 

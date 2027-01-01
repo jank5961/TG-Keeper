@@ -597,11 +597,34 @@ async function wakePanel(){
   }finally{save.disabled=false}
  });
 }
+let updateNotice='',updateGeneration=0;
+function showUpdateNotice(label){
+ updateNotice=label;
+ const badge=$('#updateBadge');
+ badge.hidden=!label;
+ badge.title=label?'可更新到'+label:'';
+ const link=$('#settingsGrid [data-go=updates] .version-label');
+ if(link)link.textContent=label||appVersion||'查看版本';
+ const tip=$('#availableUpdate');
+ if(tip){
+  tip.hidden=!label;
+  tip.textContent=label?'发现'+label+'，点击「检查更新」查看详情。':'';
+ }
+}
+async function checkStartupUpdate(){
+ const generation=++updateGeneration;
+ try{
+  const reply=await call('updateStartup');
+  if(generation!==updateGeneration||!ready||!prefs.checkUpdatesOnStart||!reply.available)return;
+  showUpdateNotice((reply.prerelease?'测试版 ':'正式版 ')+reply.available);
+ }catch{/* Manual checks show errors. Background checks never interrupt startup. */}
+}
 async function updatePanel(){
  const build=await call('updateInfo');
  if(!ready)return;
  const source=build.repository,local=build.localUpdates;
  const preview=source&&!local;
+ const automatic=source&&local;
  const initial=preview?'手动检查 '+esc(source)+' 的正式版和测试版。此版本仅比较版本号，请在 GitHub 发布页下载。':
   source?'手动检查 '+esc(source)+' 的'+(build.prerelease?'正式版和测试版':'正式版')+'。验证签名后，下载和安装都需要你确认。':
   local?'选择包含签名清单和更新包的本地文件夹。校验时不会连接 GitHub。':
@@ -612,6 +635,10 @@ async function updatePanel(){
   '<small>Windows · '+(portableMode?'便携模式':'常规模式')+(build.prerelease?' · 测试版':'')+'</small></div>'+
   (source?'<button id="openRelease" class="link">GitHub 发布页</button>':'')+'</div>'+
   '<div id="releaseNotes">'+current+'</div>'+
+  (automatic?'<div class="auto-updates">'+row('启动时检查软件更新',
+    '<button class="toggle" id="autoUpdateCheck" role="switch" aria-label="启动时检查软件更新" aria-checked="'+!!prefs.checkUpdatesOnStart+'"></button>')+
+    hint('下次启动首次解锁后查询 GitHub，仅提醒，不自动下载。定时唤起时跳过。')+
+    '<div role="status" id="availableUpdate" hidden></div></div>':'')+
   '<div id="updateStatus" role="status">'+hint(initial)+'</div></section>',
   button('close','返回设置')+(source||local?'<button id="undoUpdate" class="outline" hidden>撤销本次更新</button>'+
    '<button id="localRelease" class="'+(source?'outline':'primary')+'" '+(local?'':'hidden')+'>选择本地更新</button>'+
@@ -620,6 +647,21 @@ async function updatePanel(){
  if(!source&&!local)return;
  const panel=$('#updatePanel'),notes=$('#releaseNotes'),status=$('#updateStatus'),action=$('#checkRelease');
  const choose=$('#localRelease'),openRelease=$('#openRelease');
+ if(automatic){
+  showUpdateNotice(updateNotice);
+  const toggleCheck=$('#autoUpdateCheck');
+  toggleCheck.onclick=async()=>{
+   if(toggleCheck.disabled)return;
+   toggleCheck.disabled=true;
+   modal.querySelector('.alert').textContent='';
+   try{
+    await call('prefs',{checkUpdatesOnStart:!prefs.checkUpdatesOnStart});
+    if(!prefs.checkUpdatesOnStart){updateGeneration++;showUpdateNotice('')}
+    toggleCheck.setAttribute('aria-checked',String(!!prefs.checkUpdatesOnStart));
+   }catch(e){if(panel.isConnected)fail(e.message)}
+   finally{toggleCheck.disabled=false}
+  };
+ }
  if(openRelease)openRelease.onclick=async()=>{
   if(openRelease.disabled)return;
   openRelease.disabled=true;
@@ -638,6 +680,7 @@ async function updatePanel(){
   notes.innerHTML='<h3>'+(release.prerelease?'新测试版 ':'新版本 ')+esc(release.version)+'</h3><div class="release-copy">'+esc(release.notes)+'</div>';
  }
  function showPending(result){
+  showUpdateNotice('');
   pending=true;
   controls();
   notes.innerHTML=current;
@@ -671,6 +714,7 @@ async function updatePanel(){
  if(build.pendingVersion)showPending(build);
  choose.onclick=async()=>{
   if(choose.disabled||choose.hidden)return;
+  updateGeneration++;
   choose.disabled=action.disabled=true;
   modal.querySelector('.alert').textContent='';
   notes.innerHTML=current;
@@ -726,8 +770,10 @@ async function updatePanel(){
      '<p class="localPath">'+esc(result.path)+'</p>';
     offer=null;
    }else{
+    updateGeneration++;
     const release=await call('updateCheck');
     if(!panel.isConnected||release.cancelled)return;
+    showUpdateNotice('');
     if(preview){
      const label=(release.prerelease?'测试版 ':'正式版 ')+esc(release.version);
      const title=release.newer?'发现新版本':release.version===build.version?'已是最新版本':'本机版本较新';
@@ -769,7 +815,7 @@ function openSettings(){
       '定时联网查询已检测正常的账号。'+(prefs.idle&&prefs.idle<=prefs.trayNoticeMinutes?'当前会在首次查询前自动锁定。':''):
       '沿用原有检测，不额外联网。'):
      '双击图标打开，右键可锁定或退出。'+(prefs.idle?'闲置后仍会锁定。':'当前未开启闲置锁定。')):'')+
-   row('版本与更新',button('updates',esc(appVersion||'查看版本'),'sync','link')))+
+   row('版本与更新',button('updates','<span class="version-label">'+esc(updateNotice||appVersion||'查看版本')+'</span>','sync','link')))+
   section('lock','解锁与隐私',
    row('应用密码',button('changePassword','修改密码','key','link'))+
    row('Windows Hello',button('helloSettings',helloEnabled?(enhanced?'仅查看手机号':'已开启'):'设置','hello','link'))+
@@ -1117,6 +1163,7 @@ function handleLocal(act,k,a){
  return true;
 }
 $('.demo').remove();
+$('aside footer [data-go=settings]').insertAdjacentHTML('beforeend','<span id="updateBadge" class="new" role="status" hidden>新版</span>');
 $('.add').title='添加账号';
 $('.toolbar h1').textContent='账号管理';
 $('aside header .add').before($('#filter'));
@@ -1197,7 +1244,10 @@ function showGate({setup=false,hello=false,enhanced:protectedVault=false,dueLaun
   if(!started){
    started=true;
    if(timed)await checkDueAndExit();
-   else await startChecks();
+   else{
+    if(prefs.checkUpdatesOnStart)void checkStartupUpdate();
+    await startChecks();
+   }
   }
   queueSchedule();
  };
@@ -1228,6 +1278,8 @@ function startTrayPolling(){
 }
 async function lockApp(){
  if(!ready)return;
+ updateGeneration++;
+ showUpdateNotice('');
  stopTrayPolling();
  ready=false;state.locked=true;idleDeadline=0;cancelDueExit();wakeTime='';
  if(startup){startup.stop=true;startup=null}

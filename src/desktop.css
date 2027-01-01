@@ -115,6 +115,11 @@ aside header b{white-space:nowrap;font-size:20px}
 .build-info strong{font-size:19px}
 .build-info small{display:block;margin-top:5px;color:var(--mut)}
 #openRelease{margin-left:auto;font-size:13px;padding:6px 0}
+#updateBadge{font-size:11px;white-space:nowrap;line-height:18px}
+.auto-updates{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
+.auto-updates .row{border:0;min-height:36px}
+.auto-updates .hint{margin:2px 0 0}
+#availableUpdate{margin-top:12px;color:var(--blue);font-size:13px;line-height:1.6}
 #releaseNotes{line-height:1.75;font-size:14px;border-top:1px solid var(--line);padding-top:14px}
 #releaseNotes h3{font-size:15px;margin-bottom:6px}
 #releaseNotes ul{margin:0;padding-left:19px}

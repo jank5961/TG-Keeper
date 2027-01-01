@@ -740,6 +740,62 @@ class Releases(IsolatedAsyncioTestCase):
                 await self.run_cmd('updateDownload',await self.offer())
             self.assertEqual(target.read_bytes(),self.blobs['assets/'+str(index)])
 
+    async def test_startup_checks_once_only_with_consent_and_no_download_plan(self):
+        self.assertFalse(self.manager.view()['prefs']['checkUpdatesOnStart'])
+        self.assertEqual(await self.run_cmd('updateStartup',{'enabled':True}),{})
+        with patch.dict(self.vault.data['prefs'],checkUpdatesOnStart=True):
+            self.manager.due_launch=True
+            self.assertEqual(await self.run_cmd('updateStartup',{}),{})
+            self.manager.due_launch=False
+            with patch.object(version,'PUBLIC_KEY',''):
+                self.assertEqual(await self.run_cmd('updateStartup',{}),{})
+            self.http.assert_not_called()
+            self.assertEqual(await self.run_cmd('updateStartup',{}),dict(available='0.3.10',prerelease=False))
+            self.assertIsNone(self.manager.updates.plan)
+            self.assertIsNone(self.manager.updates.downloaded)
+            self.assertEqual(await self.run_cmd('updateStartup',{}),{})
+            self.assertEqual(self.http.call_count,2)
+            with self.assertRaises(Problem):
+                await self.run_cmd('updateDownload',{'confirmed':True})
+            self.assertTrue((await self.offer())['token'])
+        await self.run_cmd('lock',{})
+        with self.assertRaises(Problem):
+            await self.run_cmd('updateStartup',{})
+
+    async def test_startup_silent_on_invalid_signature_network_error_or_current(self):
+        with patch.dict(self.vault.data['prefs'],checkUpdatesOnStart=True):
+            for mode in ('network','tampered','current'):
+                self.manager.updates=updates.UpdateSession(False)
+                with patch.dict(self.blobs),patch.object(version,'VERSION','0.3.10' if mode=='current' else '0.3.9'):
+                    if mode=='network':
+                        self.http.side_effect=TimeoutError()
+                    else:
+                        self.http.side_effect=self.respond
+                    if mode=='tampered':
+                        self.blobs['assets/1']=b'{}'
+                    self.assertEqual(await self.run_cmd('updateStartup',{}),{})
+                    self.assertIsNone(self.manager.updates.plan)
+
+    async def test_startup_result_discarded_after_lock_or_manual_check(self):
+        for mode in ('manual','lock'):
+            self.manager.updates=updates.UpdateSession(False)
+            started=threading.Event()
+            def delayed(portable,stop):
+                started.set()
+                stop.wait(5)
+                return dict(newer=True,version='2.0.0',prerelease=False),dict(token='obsolete')
+            with patch.dict(self.vault.data['prefs'],checkUpdatesOnStart=True):
+                with patch.object(updates,'check',delayed):
+                    task=asyncio.create_task(self.run_cmd('updateStartup',{}))
+                    self.assertTrue(await asyncio.to_thread(started.wait,2))
+                if mode=='manual':
+                    args=await self.offer()
+                else:
+                    await self.run_cmd('lock',{})
+                self.assertEqual(await asyncio.wait_for(task,2),{})
+                if mode=='manual':
+                    self.assertEqual(self.manager.updates.plan['token'],args['token'])
+
     async def test_signed_preview_checks_channel_and_never_falls_back(self):
         release=dict(self.release,prerelease=True)
         self.blobs[updates.RELEASE_LIST]=json.dumps([

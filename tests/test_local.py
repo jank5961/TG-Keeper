@@ -1617,21 +1617,24 @@ class LocalTests(IsolatedAsyncioTestCase):
         a=await self.add()
         state=deepcopy(self.v.data)
         state['prefs'].pop('checkOnStart')
+        state['prefs'].pop('checkUpdatesOnStart')
         state['accounts']=[dict(a,uid=idx,status=s) for idx,s in enumerate(['ok','expired','limited','timeout'])]
         self.v.commit(state)
         self.v.data=self.v.read()
         manager=Manager(self.v)
         await manager.execute('unlock',dict(password='first-pass'))
         self.assertTrue(manager.view()['prefs']['checkOnStart'])
+        self.assertFalse(manager.view()['prefs']['checkUpdatesOnStart'])
         self.assertEqual(manager.view()['accounts'][0]['status'],'cached')
         with patch('keeper.service.check_account',return_value=('',None)) as check:
             for i in [0,1,2,3,0,3]:
                 await manager.execute('startupCheck',{'id':i})
             self.assertEqual([args.args[1]['uid'] for args in check.await_args_list],[0,3])
-            await manager.execute('prefs',{'checkOnStart':False})
+            await manager.execute('prefs',{'checkOnStart':False,'checkUpdatesOnStart':True})
             self.v.data=self.v.read()
             next_window=Manager(self.v)
             await next_window.execute('unlock',dict(password='first-pass'))
+            self.assertTrue(next_window.view()['prefs']['checkUpdatesOnStart'])
             self.assertTrue((await next_window.execute('startupCheck',{'id':0}))['skipped'])
             self.assertEqual(check.await_count,2)
 

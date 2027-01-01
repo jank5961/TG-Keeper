@@ -420,11 +420,17 @@ try{
     accounts.forEach(a=>a.id=a.id*2+1);
     accounts[1].loginIssue='Telegram 已撤销本机登录（SESSION_REVOKED）';
    }
-   const view={accounts,prefs:{checkOnStart:mode!=='off',interval:mode==='stop'?7:0},appId:1234,proxy:{type:'system'}};
+   const view={accounts,prefs:{checkOnStart:mode!=='off',checkUpdatesOnStart:mode==='on',interval:mode==='stop'?7:0},appId:1234,proxy:{type:'system'}};
+   window.releaseChecks=0;
    if(mode==='off')Object.assign(view,{portable:true,dataDir:'D:\\TG Keeper\\local-data',backupDir:'D:\\TG Keeper\\local-data\\资料备份'});
    window.calls=[];
    window.pywebview={api:{request:async(token,cmd,p)=>{
     if(cmd==='gate')return {setup:false,portable:view.portable};
+    if(cmd==='updateStartup'){
+     window.releaseChecks++;
+     return {available:'0.4.3',prerelease:true};
+    }
+    if(cmd==='prefs')Object.assign(view.prefs,p);
     if(cmd==='updateInfo')return {version:'0.3.1',notes:['模拟记录'],repository:window.offline?'':'example/test',localUpdates:!window.previewCheck,
      ...(window.updateReady?{pendingVersion:'0.4.0',undoToken:'reopened'}:{})};
     if(cmd==='updateLocal'){
@@ -479,6 +485,7 @@ try{
   await loc('#gateForm').waitFor();
   assert.equal((await loc('.gate-brand').innerText()).includes('便携模式'),mode==='off');
   await enter('incorrect');
+  assert.equal(await page.evaluate(()=>window.releaseChecks),0);
   assert.deepEqual(await page.evaluate(()=>window.calls),[]);
   assert.equal(await loc('.person').count(),0);
   await enter('test-pass');
@@ -566,12 +573,24 @@ try{
    await click('select:3');await click('stopStartup');
   }
   await loc('#startupBar').waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>window.releaseChecks),mode==='on'?1:0);
+  assert.equal(await loc('#updateBadge').isVisible(),mode==='on');
   assert.deepEqual(await page.evaluate(()=>window.calls),mode==='on'?[0,3]:mode==='stop'?[0]:[]);
   if(mode==='on'){
    assert.equal(await page.evaluate(()=>window.unchangedPanel?.isConnected),true);
    assert.equal(await loc('.identity [data-go=check]').isEnabled(),true);
    assert.equal(await loc('#batch').isEnabled(),true);
    assert.equal(await loc('[data-go="select:3"] .dot.ok').count(),1);
+   await page.screenshot({path:'test-results/update-badge.png'});
+   await click('settings');
+   assert.match(await loc('.version-label').innerText(),/测试版 0\.4\.3/);
+   await click('updates');
+   assert.match(await loc('#availableUpdate').innerText(),/0\.4\.3/);
+   await loc('#autoUpdateCheck').click();
+   await loc('#autoUpdateCheck[aria-checked=false]').waitFor();
+   assert.ok(await loc('#availableUpdate').isHidden());
+   assert.ok(await loc('#updateBadge').isHidden());
+   await click('close');await loc('#settingsGrid').waitFor();await click('close');
   }
   if(mode==='off'){
    assert.match(await loc('.identity').innerText(),/上次正常/);
